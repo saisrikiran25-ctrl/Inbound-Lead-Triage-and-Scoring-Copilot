@@ -1,0 +1,1419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Inbound Lead Triage Copilot — AI drafts. Human decides.</title>
+  <meta name="description" content="Classify and score inbound leads instantly with AI. Get a draft reply and next step — with deterministic human-review rules baked in." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet" />
+
+  <style>
+    /* ─── Design Tokens ──────────────────────────────────────────────── */
+    :root {
+      --bg:            #080c14;
+      --bg-surface:    #0d1220;
+      --bg-card:       #111827;
+      --bg-card-hover: #141d2e;
+      --bg-input:      #0a0f1c;
+      --border:        #1e2d44;
+      --border-focus:  #3b7cf4;
+      --border-hover:  #2a3f5f;
+
+      --text-primary:   #e8edf5;
+      --text-secondary: #7a90ae;
+      --text-muted:     #3f5170;
+      --text-placeholder: #3a4f6a;
+
+      --accent:        #3b7cf4;
+      --accent-hover:  #5b93ff;
+      --accent-dim:    #1a3a6e;
+
+      --success:       #22c55e;
+      --warning:       #f59e0b;
+      --error-color:   #ef4444;
+      --info:          #60a5fa;
+
+      /* Tier colors */
+      --tier-hot:          #ef4444;
+      --tier-hot-bg:       #2d0a0a;
+      --tier-hot-border:   #7f1d1d;
+      --tier-warm:         #f59e0b;
+      --tier-warm-bg:      #2d1a00;
+      --tier-warm-border:  #78350f;
+      --tier-cold:         #60a5fa;
+      --tier-cold-bg:      #0a1a2d;
+      --tier-cold-border:  #1e3a5f;
+      --tier-disq:         #6b7280;
+      --tier-disq-bg:      #111827;
+      --tier-disq-border:  #374151;
+
+      /* Urgency / Fit */
+      --urg-high:   #ef4444;
+      --urg-medium: #f59e0b;
+      --urg-low:    #22c55e;
+
+      --fit-high:    #22c55e;
+      --fit-medium:  #f59e0b;
+      --fit-low:     #ef4444;
+      --fit-unknown: #6b7280;
+
+      --font-sans: 'IBM Plex Sans', system-ui, sans-serif;
+      --font-mono: 'IBM Plex Mono', 'Courier New', monospace;
+
+      --radius-sm:  4px;
+      --radius-md:  8px;
+      --radius-lg:  12px;
+      --radius-xl:  16px;
+
+      --transition: 0.18s ease;
+      --panel-width: 460px;
+      --header-height: 60px;
+    }
+
+    /* ─── Reset ──────────────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: var(--font-sans);
+      background: var(--bg);
+      color: var(--text-primary);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ─── Scrollbar ──────────────────────────────────────────────────── */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: var(--bg); }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 99px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--border-hover); }
+
+    /* ─── Header ─────────────────────────────────────────────────────── */
+    .app-header {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      height: var(--header-height);
+      background: rgba(8, 12, 20, 0.92);
+      border-bottom: 1px solid var(--border);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      display: flex;
+      align-items: center;
+      padding: 0 24px;
+      gap: 12px;
+    }
+    .header-logo {
+      width: 32px;
+      height: 32px;
+      border-radius: var(--radius-sm);
+      background: linear-gradient(135deg, #1a3a6e 0%, #3b7cf4 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .header-logo svg { width: 18px; height: 18px; }
+    .header-title-group { flex: 1; }
+    .header-title {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text-primary);
+      letter-spacing: -0.01em;
+    }
+    .header-subtitle {
+      font-size: 11px;
+      color: var(--text-muted);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      font-weight: 500;
+    }
+    .header-badge {
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--accent);
+      background: rgba(59,124,244,0.12);
+      border: 1px solid rgba(59,124,244,0.25);
+      padding: 3px 8px;
+      border-radius: 99px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    /* ─── Main Layout ────────────────────────────────────────────────── */
+    .app-main {
+      flex: 1;
+      display: flex;
+      gap: 0;
+      min-height: calc(100vh - var(--header-height));
+    }
+
+    /* ─── Input Panel ────────────────────────────────────────────────── */
+    .input-panel {
+      width: var(--panel-width);
+      flex-shrink: 0;
+      border-right: 1px solid var(--border);
+      background: var(--bg-surface);
+      display: flex;
+      flex-direction: column;
+      position: sticky;
+      top: var(--header-height);
+      height: calc(100vh - var(--header-height));
+      overflow-y: auto;
+    }
+    .input-panel-inner {
+      padding: 28px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      flex: 1;
+    }
+    .panel-heading {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    /* ─── Form Fields ────────────────────────────────────────────────── */
+    .field-group { display: flex; flex-direction: column; gap: 6px; }
+    .field-row { display: flex; gap: 12px; }
+    .field-row .field-group { flex: 1; min-width: 0; }
+    .field-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .field-label .required {
+      color: var(--error-color);
+      font-size: 11px;
+      margin-left: 2px;
+    }
+    .field-label .optional {
+      font-size: 10px;
+      color: var(--text-muted);
+      font-weight: 400;
+      font-style: italic;
+    }
+    .field-input,
+    .field-select,
+    .field-textarea {
+      font-family: var(--font-sans);
+      font-size: 13px;
+      color: var(--text-primary);
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      width: 100%;
+      outline: none;
+      transition: border-color var(--transition), box-shadow var(--transition);
+      -webkit-appearance: none;
+    }
+    .field-input::placeholder,
+    .field-textarea::placeholder { color: var(--text-placeholder); }
+    .field-input:hover,
+    .field-select:hover,
+    .field-textarea:hover { border-color: var(--border-hover); }
+    .field-input:focus,
+    .field-select:focus,
+    .field-textarea:focus {
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 3px rgba(59,124,244,0.12);
+    }
+    .field-input.invalid,
+    .field-select.invalid,
+    .field-textarea.invalid {
+      border-color: var(--error-color);
+      box-shadow: 0 0 0 3px rgba(239,68,68,0.1);
+    }
+    .field-select {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%237a90ae' d='M6 8L1 3h10z'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 12px center;
+      padding-right: 32px;
+      cursor: pointer;
+    }
+    .field-select option {
+      background: #111827;
+      color: var(--text-primary);
+    }
+    .field-textarea {
+      resize: vertical;
+      min-height: 110px;
+      max-height: 260px;
+      line-height: 1.6;
+    }
+    .field-error {
+      font-size: 11px;
+      color: var(--error-color);
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-height: 16px;
+    }
+    .field-error svg { width: 11px; height: 11px; flex-shrink: 0; }
+    .char-counter {
+      font-size: 10px;
+      color: var(--text-muted);
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    .char-counter.warn { color: var(--warning); }
+
+    /* ─── Submit Button ──────────────────────────────────────────────── */
+    .btn-submit {
+      font-family: var(--font-sans);
+      font-size: 14px;
+      font-weight: 600;
+      color: #fff;
+      background: var(--accent);
+      border: none;
+      border-radius: var(--radius-md);
+      padding: 12px 20px;
+      cursor: pointer;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: background var(--transition), opacity var(--transition), transform 0.1s ease;
+      letter-spacing: 0.01em;
+      position: relative;
+      overflow: hidden;
+    }
+    .btn-submit::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(135deg, rgba(255,255,255,0.08) 0%, transparent 60%);
+      pointer-events: none;
+    }
+    .btn-submit:hover:not(:disabled) { background: var(--accent-hover); transform: translateY(-1px); }
+    .btn-submit:active:not(:disabled) { transform: translateY(0); }
+    .btn-submit:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+    .btn-submit svg { width: 16px; height: 16px; flex-shrink: 0; }
+
+    .btn-secondary {
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      background: transparent;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 8px 16px;
+      cursor: pointer;
+      transition: all var(--transition);
+    }
+    .btn-secondary:hover { border-color: var(--border-hover); color: var(--text-primary); background: rgba(255,255,255,0.03); }
+
+    /* ─── Output Panel ───────────────────────────────────────────────── */
+    .output-panel {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      padding: 28px 32px;
+      gap: 20px;
+      overflow-y: auto;
+      min-height: calc(100vh - var(--header-height));
+    }
+
+    /* ─── Empty State ────────────────────────────────────────────────── */
+    .state-empty {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      text-align: center;
+      padding: 60px 24px;
+      opacity: 0.6;
+    }
+    .state-empty-icon {
+      width: 64px;
+      height: 64px;
+      border-radius: var(--radius-xl);
+      background: rgba(59,124,244,0.08);
+      border: 1px solid rgba(59,124,244,0.15);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .state-empty-icon svg { width: 28px; height: 28px; color: var(--accent); }
+    .state-empty h2 { font-size: 17px; font-weight: 600; color: var(--text-secondary); }
+    .state-empty p { font-size: 13px; color: var(--text-muted); max-width: 300px; line-height: 1.6; }
+
+    /* ─── Loading State ──────────────────────────────────────────────── */
+    .state-loading {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 32px;
+      padding: 60px 24px;
+    }
+    .loading-scanner {
+      width: 100%;
+      max-width: 400px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      padding: 0;
+    }
+    .scanner-bar {
+      height: 3px;
+      background: linear-gradient(90deg, transparent 0%, var(--accent) 40%, var(--accent-hover) 60%, transparent 100%);
+      background-size: 200% 100%;
+      animation: scanSlide 1.4s ease-in-out infinite;
+    }
+    @keyframes scanSlide {
+      0%   { background-position: -100% 0; }
+      100% { background-position: 200% 0; }
+    }
+    .scanner-body { padding: 20px 24px; }
+    .loading-steps { display: flex; flex-direction: column; gap: 14px; }
+    .loading-step {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--text-muted);
+      transition: all 0.3s ease;
+    }
+    .loading-step.active { color: var(--text-primary); }
+    .loading-step.done { color: var(--success); }
+    .step-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--border);
+      flex-shrink: 0;
+      transition: all 0.3s ease;
+    }
+    .loading-step.active .step-dot {
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent);
+      animation: pulse 1s ease-in-out infinite;
+    }
+    .loading-step.done .step-dot { background: var(--success); box-shadow: none; animation: none; }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50%       { opacity: 0.5; transform: scale(0.7); }
+    }
+    .loading-label { font-size: 11px; color: var(--text-muted); text-align: center; letter-spacing: 0.04em; }
+
+    /* ─── Error State ────────────────────────────────────────────────── */
+    .state-error {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      animation: fadeIn 0.25s ease;
+    }
+    .error-card {
+      background: var(--bg-card);
+      border: 1px solid rgba(239,68,68,0.3);
+      border-radius: var(--radius-lg);
+      padding: 24px;
+      display: flex;
+      gap: 16px;
+    }
+    .error-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: var(--radius-md);
+      background: rgba(239,68,68,0.1);
+      border: 1px solid rgba(239,68,68,0.2);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .error-icon svg { width: 20px; height: 20px; color: var(--error-color); }
+    .error-body { flex: 1; }
+    .error-title { font-size: 14px; font-weight: 600; color: var(--error-color); margin-bottom: 6px; }
+    .error-message { font-size: 13px; color: var(--text-secondary); line-height: 1.6; }
+    .error-actions { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+    .btn-retry {
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 600;
+      color: #fff;
+      background: var(--error-color);
+      border: none;
+      border-radius: var(--radius-md);
+      padding: 9px 18px;
+      cursor: pointer;
+      transition: opacity var(--transition);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .btn-retry:hover { opacity: 0.85; }
+    .btn-retry svg { width: 13px; height: 13px; }
+
+    /* ─── Results State ──────────────────────────────────────────────── */
+    .state-results {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      animation: fadeIn 0.3s ease;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    /* ─── Human Review Banner ────────────────────────────────────────── */
+    .review-banner {
+      background: linear-gradient(135deg, rgba(245,158,11,0.12) 0%, rgba(245,158,11,0.06) 100%);
+      border: 1px solid rgba(245,158,11,0.35);
+      border-radius: var(--radius-lg);
+      padding: 14px 18px;
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .review-banner-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: var(--radius-sm);
+      background: rgba(245,158,11,0.15);
+      border: 1px solid rgba(245,158,11,0.3);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .review-banner-icon svg { width: 18px; height: 18px; color: var(--warning); }
+    .review-banner-body {}
+    .review-banner-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--warning);
+      margin-bottom: 3px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .review-banner-text { font-size: 12px; color: rgba(245,158,11,0.75); line-height: 1.5; }
+
+    /* ─── Analysis Strip ─────────────────────────────────────────────── */
+    .analysis-strip {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 16px 20px;
+    }
+    .strip-label {
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      margin-bottom: 12px;
+    }
+    .badges-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 10px;
+      border-radius: 99px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      border: 1px solid;
+    }
+    .badge .badge-label { font-weight: 400; opacity: 0.65; font-size: 10px; text-transform: none; letter-spacing: 0; }
+
+    /* Tier variants */
+    .badge-tier-hot          { color: var(--tier-hot); background: var(--tier-hot-bg); border-color: var(--tier-hot-border); }
+    .badge-tier-warm         { color: var(--tier-warm); background: var(--tier-warm-bg); border-color: var(--tier-warm-border); }
+    .badge-tier-cold         { color: var(--tier-cold); background: var(--tier-cold-bg); border-color: var(--tier-cold-border); }
+    .badge-tier-disqualified { color: var(--tier-disq); background: var(--tier-disq-bg); border-color: var(--tier-disq-border); }
+
+    /* Score badge */
+    .badge-score { color: #e8edf5; background: #0f1e35; border-color: #1e3a5f; font-variant-numeric: tabular-nums; }
+
+    /* Fit */
+    .badge-fit-high    { color: var(--fit-high);    background: rgba(34,197,94,0.08);  border-color: rgba(34,197,94,0.25);  }
+    .badge-fit-medium  { color: var(--fit-medium);  background: rgba(245,158,11,0.08); border-color: rgba(245,158,11,0.25); }
+    .badge-fit-low     { color: var(--fit-low);     background: rgba(239,68,68,0.08);  border-color: rgba(239,68,68,0.25);  }
+    .badge-fit-unknown { color: var(--fit-unknown); background: rgba(107,114,128,0.08);border-color: rgba(107,114,128,0.25);}
+
+    /* Urgency */
+    .badge-urg-high   { color: var(--urg-high);   background: rgba(239,68,68,0.08);  border-color: rgba(239,68,68,0.25);  }
+    .badge-urg-medium { color: var(--urg-medium); background: rgba(245,158,11,0.08); border-color: rgba(245,158,11,0.25); }
+    .badge-urg-low    { color: var(--urg-low);    background: rgba(34,197,94,0.08);  border-color: rgba(34,197,94,0.25);  }
+
+    /* Opportunity type */
+    .badge-opp { color: #a78bfa; background: rgba(167,139,250,0.08); border-color: rgba(167,139,250,0.25); }
+
+    /* ─── Result Cards ───────────────────────────────────────────────── */
+    .result-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      transition: border-color var(--transition);
+    }
+    .result-card:hover { border-color: var(--border-hover); }
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 18px;
+      border-bottom: 1px solid var(--border);
+      gap: 10px;
+    }
+    .card-title-row { display: flex; align-items: center; gap: 8px; }
+    .card-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: var(--radius-sm);
+      background: rgba(59,124,244,0.1);
+      border: 1px solid rgba(59,124,244,0.2);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .card-icon svg { width: 14px; height: 14px; color: var(--accent); }
+    .card-icon.internal {
+      background: rgba(107,114,128,0.1);
+      border-color: rgba(107,114,128,0.2);
+    }
+    .card-icon.internal svg { color: var(--text-muted); }
+    .card-icon.nextstep {
+      background: rgba(34,197,94,0.1);
+      border-color: rgba(34,197,94,0.2);
+    }
+    .card-icon.nextstep svg { color: var(--success); }
+    .card-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+      letter-spacing: 0.01em;
+    }
+    .card-tag {
+      font-size: 9px;
+      font-weight: 600;
+      color: var(--text-muted);
+      background: rgba(255,255,255,0.04);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 2px 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+    .card-body { padding: 16px 18px; }
+
+    /* Internal Summary */
+    .internal-text {
+      font-size: 13px;
+      color: var(--text-secondary);
+      line-height: 1.65;
+      font-style: italic;
+      opacity: 0.85;
+    }
+
+    /* Draft Reply */
+    .draft-text {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--text-primary);
+      line-height: 1.75;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    /* Next Step */
+    .nextstep-text {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-primary);
+      line-height: 1.55;
+    }
+
+    /* Copy button */
+    .btn-copy {
+      font-family: var(--font-sans);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      background: transparent;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 5px 10px;
+      cursor: pointer;
+      transition: all var(--transition);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .btn-copy:hover { border-color: var(--border-hover); color: var(--text-primary); background: rgba(255,255,255,0.03); }
+    .btn-copy.copied { color: var(--success); border-color: rgba(34,197,94,0.3); background: rgba(34,197,94,0.05); }
+    .btn-copy svg { width: 11px; height: 11px; }
+
+    /* ─── Meta Footer ────────────────────────────────────────────────── */
+    .meta-footer {
+      text-align: center;
+      font-size: 11px;
+      color: var(--text-muted);
+      padding: 4px 0 12px;
+      letter-spacing: 0.03em;
+    }
+    .meta-footer span { opacity: 0.5; }
+
+    /* ─── Form Footer ────────────────────────────────────────────────── */
+    .input-footer {
+      padding: 16px 24px;
+      border-top: 1px solid var(--border);
+      background: rgba(8,12,20,0.5);
+      font-size: 10px;
+      color: var(--text-muted);
+      text-align: center;
+      letter-spacing: 0.04em;
+    }
+
+    /* ─── Divider ────────────────────────────────────────────────────── */
+    .section-divider {
+      height: 1px;
+      background: var(--border);
+      margin: 4px 0;
+    }
+
+    /* ─── Responsive ─────────────────────────────────────────────────── */
+    @media (max-width: 900px) {
+      .app-main { flex-direction: column; }
+      .input-panel {
+        width: 100%;
+        position: static;
+        height: auto;
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+      }
+      .output-panel { padding: 20px 16px; }
+      .field-row { flex-direction: column; gap: 16px; }
+      :root { --panel-width: 100%; }
+    }
+    @media (max-width: 480px) {
+      .app-header { padding: 0 16px; }
+      .header-badge { display: none; }
+      .input-panel-inner { padding: 20px 16px; }
+      .output-panel { padding: 16px 12px; }
+      .badges-row { gap: 6px; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ── Header ───────────────────────────────────────────────────────── -->
+  <header class="app-header" role="banner">
+    <div class="header-logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:#fff">
+        <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+        <circle cx="9" cy="7" r="4"/>
+        <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
+        <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+      </svg>
+    </div>
+    <div class="header-title-group">
+      <div class="header-title">Inbound Lead Triage Copilot</div>
+      <div class="header-subtitle">AI drafts. Human decides.</div>
+    </div>
+    <div class="header-badge">v1.0</div>
+  </header>
+
+  <!-- ── Main ─────────────────────────────────────────────────────────── -->
+  <main class="app-main" role="main">
+
+    <!-- ── Input Panel ─────────────────────────────────────────────── -->
+    <aside class="input-panel" aria-label="Lead input form">
+      <div class="input-panel-inner">
+        <div class="panel-heading">Lead Details</div>
+
+        <form id="lead-form" novalidate autocomplete="off">
+
+          <!-- Row: Lead Name + Email -->
+          <div class="field-row" style="gap:12px">
+            <div class="field-group">
+              <label class="field-label" for="f-leadname">
+                Lead Name <span class="required">*</span>
+              </label>
+              <input
+                class="field-input"
+                type="text"
+                id="f-leadname"
+                name="leadname"
+                placeholder="Jane Smith"
+                maxlength="100"
+                autocomplete="off"
+              />
+              <div class="field-error" id="err-leadname" aria-live="polite"></div>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="f-email">
+                Email <span class="required">*</span>
+              </label>
+              <input
+                class="field-input"
+                type="email"
+                id="f-email"
+                name="email"
+                placeholder="jane@acme.com"
+                autocomplete="off"
+              />
+              <div class="field-error" id="err-email" aria-live="polite"></div>
+            </div>
+          </div>
+
+          <!-- Company -->
+          <div class="field-group">
+            <label class="field-label" for="f-company">
+              Company <span class="optional">(optional)</span>
+            </label>
+            <input
+              class="field-input"
+              type="text"
+              id="f-company"
+              name="company"
+              placeholder="Acme Corp"
+              maxlength="150"
+              autocomplete="off"
+            />
+          </div>
+
+          <!-- Lead Source -->
+          <div class="field-group">
+            <label class="field-label" for="f-leadsource">
+              Lead Source <span class="required">*</span>
+            </label>
+            <select class="field-select" id="f-leadsource" name="leadsource">
+              <option value="" disabled selected>Select a source…</option>
+              <option value="website">Website</option>
+              <option value="email">Email</option>
+              <option value="referral">Referral</option>
+              <option value="social">Social</option>
+              <option value="other">Other</option>
+            </select>
+            <div class="field-error" id="err-leadsource" aria-live="polite"></div>
+          </div>
+
+          <!-- Row: Business Type + Budget Signal -->
+          <div class="field-row">
+            <div class="field-group">
+              <label class="field-label" for="f-businesstype">
+                Business Type <span class="optional">(optional)</span>
+              </label>
+              <input
+                class="field-input"
+                type="text"
+                id="f-businesstype"
+                name="businessType"
+                placeholder="e.g. SaaS, Agency"
+                maxlength="100"
+                autocomplete="off"
+              />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="f-budgetsignal">
+                Budget Signal <span class="optional">(optional)</span>
+              </label>
+              <input
+                class="field-input"
+                type="text"
+                id="f-budgetsignal"
+                name="budgetSignal"
+                placeholder="e.g. enterprise, tight budget"
+                maxlength="150"
+                autocomplete="off"
+              />
+            </div>
+          </div>
+
+          <!-- Message -->
+          <div class="field-group">
+            <label class="field-label" for="f-message">
+              Lead Message <span class="required">*</span>
+            </label>
+            <textarea
+              class="field-textarea"
+              id="f-message"
+              name="message"
+              placeholder="Paste or type the lead's inquiry here… (min 10, max 4000 characters)"
+              minlength="10"
+              maxlength="4000"
+              rows="5"
+            ></textarea>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <div class="field-error" id="err-message" aria-live="polite"></div>
+              <div class="char-counter" id="char-counter" aria-live="polite">0 / 4000</div>
+            </div>
+          </div>
+
+          <!-- Submit -->
+          <button class="btn-submit" type="submit" id="btn-submit">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            Analyze Lead &amp; Draft Reply
+          </button>
+
+        </form>
+      </div>
+      <div class="input-footer">Nothing is sent automatically. AI assists — you decide.</div>
+    </aside>
+
+    <!-- ── Output Panel ─────────────────────────────────────────────── -->
+    <section class="output-panel" id="output-panel" aria-label="Analysis results" aria-live="polite">
+      <!-- Rendered dynamically by JS -->
+    </section>
+
+  </main>
+
+  <script>
+    // ─── Configuration ───────────────────────────────────────────────────
+    // Replace WEBHOOK_URL with your n8n production webhook URL before deploying.
+    // Example: "https://your-n8n-instance.com/webhook/lead-triage-copilot"
+    const CONFIG = {
+      WEBHOOK_URL: "YOUR_N8N_WEBHOOK_URL_HERE",
+      REQUEST_TIMEOUT_MS: 30000
+    };
+
+    // ─── State ───────────────────────────────────────────────────────────
+    let appState = { status: "empty", errorMessage: null, data: null };
+    let lastPayload = null;
+    let loadingTimer = null;
+    let copyResetTimer = null;
+
+    // ─── DOM References ──────────────────────────────────────────────────
+    const form        = document.getElementById("lead-form");
+    const output      = document.getElementById("output-panel");
+    const submitBtn   = document.getElementById("btn-submit");
+    const msgTextarea = document.getElementById("f-message");
+    const charCounter = document.getElementById("char-counter");
+
+    // ─── Char Counter ────────────────────────────────────────────────────
+    msgTextarea.addEventListener("input", () => {
+      const len = msgTextarea.value.length;
+      charCounter.textContent = `${len} / 4000`;
+      charCounter.classList.toggle("warn", len > 3500);
+    });
+
+    // ─── Validation ──────────────────────────────────────────────────────
+    function clearFieldError(id) {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = "";
+    }
+    function setFieldError(fieldId, errId, msg) {
+      const field = document.getElementById(fieldId);
+      const err   = document.getElementById(errId);
+      if (field) field.classList.add("invalid");
+      if (err)   err.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg> ${msg}`;
+    }
+    function clearAllErrors() {
+      ["f-leadname","f-email","f-leadsource","f-message"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.remove("invalid");
+      });
+      ["err-leadname","err-email","err-leadsource","err-message"].forEach(id => {
+        clearFieldError(id);
+      });
+    }
+
+    function validateForm(data) {
+      let valid = true;
+      clearAllErrors();
+
+      if (!data.leadname || data.leadname.length === 0) {
+        setFieldError("f-leadname","err-leadname","Lead name is required.");
+        valid = false;
+      } else if (data.leadname.length > 100) {
+        setFieldError("f-leadname","err-leadname","Max 100 characters.");
+        valid = false;
+      }
+
+      const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!data.email || data.email.length === 0) {
+        setFieldError("f-email","err-email","Email address is required.");
+        valid = false;
+      } else if (!emailPattern.test(data.email)) {
+        setFieldError("f-email","err-email","Enter a valid email address.");
+        valid = false;
+      }
+
+      if (!data.leadsource) {
+        setFieldError("f-leadsource","err-leadsource","Please select a lead source.");
+        valid = false;
+      }
+
+      if (!data.message || data.message.length < 10) {
+        setFieldError("f-message","err-message","Message must be at least 10 characters.");
+        valid = false;
+      } else if (data.message.length > 4000) {
+        setFieldError("f-message","err-message","Message must not exceed 4000 characters.");
+        valid = false;
+      }
+
+      return valid;
+    }
+
+    // ─── Form Submit ─────────────────────────────────────────────────────
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const payload = {
+        leadname:     fd.get("leadname")?.trim()     || "",
+        company:      fd.get("company")?.trim()      || "",
+        email:        fd.get("email")?.trim()        || "",
+        leadsource:   fd.get("leadsource")           || "",
+        businessType: fd.get("businessType")?.trim() || "",
+        budgetSignal: fd.get("budgetSignal")?.trim() || "",
+        message:      fd.get("message")?.trim()      || ""
+      };
+      if (!validateForm(payload)) return;
+      lastPayload = payload;
+      await runFetch(payload);
+    });
+
+    // ─── Fetch ───────────────────────────────────────────────────────────
+    async function runFetch(payload) {
+      setState({ status: "loading" });
+      startLoadingAnimation();
+
+      const controller = new AbortController();
+      const timeoutId  = setTimeout(() => controller.abort(), CONFIG.REQUEST_TIMEOUT_MS);
+
+      try {
+        const res = await fetch(CONFIG.WEBHOOK_URL, {
+          method:  "POST",
+          headers: { "Content-Type": "application/json" },
+          body:    JSON.stringify(payload),
+          signal:  controller.signal
+        });
+        clearTimeout(timeoutId);
+
+        if (!res.ok) {
+          throw new Error(`Server returned ${res.status} ${res.statusText}. Check that your n8n workflow is active and the webhook path is correct.`);
+        }
+
+        let data;
+        try {
+          data = await res.json();
+        } catch {
+          throw new Error("Response was not valid JSON. Check your n8n Final Response node returns proper JSON.");
+        }
+
+        setState({ status: "results", data });
+
+      } catch (err) {
+        clearTimeout(timeoutId);
+        let msg;
+        if (err.name === "AbortError") {
+          msg = `Request timed out after ${CONFIG.REQUEST_TIMEOUT_MS / 1000}s. Check your webhook URL and that the workflow is active.`;
+        } else if (!navigator.onLine) {
+          msg = "No internet connection detected. Please check your network and try again.";
+        } else {
+          msg = err.message || "An unexpected error occurred. Please try again.";
+        }
+        setState({ status: "error", errorMessage: msg });
+      } finally {
+        stopLoadingAnimation();
+      }
+    }
+
+    // ─── Loading Steps Animation ─────────────────────────────────────────
+    const LOADING_STEPS = [
+      { label: "Scoring lead…",      delay: 0    },
+      { label: "Drafting reply…",    delay: 3000 },
+      { label: "Finalizing…",        delay: 8000 }
+    ];
+    let stepTimers = [];
+
+    function startLoadingAnimation() {
+      stepTimers = [];
+      const dots = document.querySelectorAll(".loading-step");
+      if (!dots.length) return;
+      dots.forEach(d => { d.classList.remove("active","done"); });
+      if (dots[0]) dots[0].classList.add("active");
+
+      stepTimers.push(setTimeout(() => {
+        const steps = document.querySelectorAll(".loading-step");
+        if (steps[0]) { steps[0].classList.remove("active"); steps[0].classList.add("done"); }
+        if (steps[1]) steps[1].classList.add("active");
+      }, 3000));
+      stepTimers.push(setTimeout(() => {
+        const steps = document.querySelectorAll(".loading-step");
+        if (steps[1]) { steps[1].classList.remove("active"); steps[1].classList.add("done"); }
+        if (steps[2]) steps[2].classList.add("active");
+      }, 8000));
+    }
+
+    function stopLoadingAnimation() {
+      stepTimers.forEach(t => clearTimeout(t));
+      stepTimers = [];
+    }
+
+    // ─── State Machine ───────────────────────────────────────────────────
+    function setState(newState) {
+      appState = { ...appState, ...newState };
+      renderState();
+    }
+
+    function renderState() {
+      submitBtn.disabled = appState.status === "loading";
+
+      switch (appState.status) {
+        case "empty":   output.innerHTML = renderEmpty();   break;
+        case "loading": output.innerHTML = renderLoading(); startLoadingAnimation(); break;
+        case "error":   output.innerHTML = renderError();   bindErrorActions(); break;
+        case "results": output.innerHTML = renderResults(); bindResultActions(); scrollToOutput(); break;
+      }
+    }
+
+    // ─── Render: Empty ───────────────────────────────────────────────────
+    function renderEmpty() {
+      return `
+        <div class="state-empty" role="region" aria-label="Awaiting input">
+          <div class="state-empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+            </svg>
+          </div>
+          <h2>No Lead Analyzed Yet</h2>
+          <p>Fill in the lead details on the left and click <strong>Analyze Lead &amp; Draft Reply</strong> to get an instant AI triage.</p>
+        </div>`;
+    }
+
+    // ─── Render: Loading ─────────────────────────────────────────────────
+    function renderLoading() {
+      return `
+        <div class="state-loading" role="region" aria-label="Analyzing lead">
+          <div class="loading-scanner">
+            <div class="scanner-bar"></div>
+            <div class="scanner-body">
+              <div class="loading-steps" role="list">
+                ${LOADING_STEPS.map(s => `
+                  <div class="loading-step" role="listitem">
+                    <div class="step-dot"></div>
+                    <span>${escHtml(s.label)}</span>
+                  </div>`).join("")}
+              </div>
+            </div>
+          </div>
+          <div class="loading-label">AI is processing your lead…</div>
+        </div>`;
+    }
+
+    // ─── Render: Error ───────────────────────────────────────────────────
+    function renderError() {
+      return `
+        <div class="state-error" role="region" aria-label="Error">
+          <div class="error-card">
+            <div class="error-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"/>
+                <line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+              </svg>
+            </div>
+            <div class="error-body">
+              <div class="error-title">Request Failed</div>
+              <div class="error-message">${escHtml(appState.errorMessage || "An unexpected error occurred.")}</div>
+              <div class="error-actions">
+                <button class="btn-retry" id="btn-retry" type="button">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-4.5"/>
+                  </svg>
+                  Retry
+                </button>
+                <button class="btn-secondary" id="btn-reset" type="button">Clear &amp; Start Over</button>
+              </div>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    function bindErrorActions() {
+      const btnRetry = document.getElementById("btn-retry");
+      const btnReset = document.getElementById("btn-reset");
+      if (btnRetry && lastPayload) {
+        btnRetry.addEventListener("click", () => runFetch(lastPayload));
+      }
+      if (btnReset) {
+        btnReset.addEventListener("click", () => {
+          form.reset();
+          charCounter.textContent = "0 / 4000";
+          clearAllErrors();
+          lastPayload = null;
+          setState({ status: "empty", errorMessage: null, data: null });
+        });
+      }
+    }
+
+    // ─── Render: Results ─────────────────────────────────────────────────
+    function renderResults() {
+      const d = appState.data || {};
+      const tier          = safeStr(d.tier,           "unknown");
+      const score         = safeNum(d.score,           "--");
+      const fit           = safeStr(d.fit,             "unknown");
+      const urgency       = safeStr(d.urgency,         "unknown");
+      const oppType       = safeStr(d.opportunityType, "other");
+      const reason        = safeStr(d.reason,         "Not available.");
+      const draftreply    = safeStr(d.draftreply,      "Not available.");
+      const nextstep      = safeStr(d.nextstep,        "No next step provided.");
+      const needsReview   = d.needshumanreview === true;
+
+      return `
+        <div class="state-results" role="region" aria-label="Lead analysis results">
+
+          ${needsReview ? `
+          <div class="review-banner" role="alert" aria-atomic="true">
+            <div class="review-banner-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+                <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+              </svg>
+            </div>
+            <div class="review-banner-body">
+              <div class="review-banner-title">Human Review Required</div>
+              <div class="review-banner-text">Do not send this draft without human approval. This lead has been flagged for manual review before any action is taken.</div>
+            </div>
+          </div>` : ""}
+
+          <!-- Analysis Strip -->
+          <div class="analysis-strip" role="region" aria-label="Lead scoring summary">
+            <div class="strip-label">Lead Intelligence</div>
+            <div class="badges-row">
+              ${tierBadge(tier)}
+              <span class="badge badge-score" title="Lead score out of 100">
+                <span class="badge-label">Score</span>
+                ${escHtml(String(score))}
+              </span>
+              ${fitBadge(fit)}
+              ${urgencyBadge(urgency)}
+              ${oppBadge(oppType)}
+            </div>
+          </div>
+
+          <!-- Internal Summary -->
+          <div class="result-card">
+            <div class="card-header">
+              <div class="card-title-row">
+                <div class="card-icon internal" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+                  </svg>
+                </div>
+                <span class="card-title">Internal Summary</span>
+              </div>
+              <span class="card-tag">Internal Only</span>
+            </div>
+            <div class="card-body">
+              <p class="internal-text">${escHtml(reason)}</p>
+            </div>
+          </div>
+
+          <!-- Draft Reply -->
+          <div class="result-card">
+            <div class="card-header">
+              <div class="card-title-row">
+                <div class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+                  </svg>
+                </div>
+                <span class="card-title">Draft Reply</span>
+              </div>
+              <button class="btn-copy" id="btn-copy-reply" type="button" title="Copy draft reply to clipboard">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                </svg>
+                Copy reply
+              </button>
+            </div>
+            <div class="card-body">
+              <pre class="draft-text" id="draft-content">${escHtml(draftreply)}</pre>
+            </div>
+          </div>
+
+          <!-- Next Step -->
+          <div class="result-card">
+            <div class="card-header">
+              <div class="card-title-row">
+                <div class="card-icon nextstep" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="9 18 15 12 9 6"/>
+                  </svg>
+                </div>
+                <span class="card-title">Next Step</span>
+              </div>
+              <span class="card-tag">Internal Action</span>
+            </div>
+            <div class="card-body">
+              <p class="nextstep-text">${escHtml(nextstep)}</p>
+            </div>
+          </div>
+
+          <!-- Meta Footer -->
+          <div class="meta-footer">
+            <span>AI drafts. Human decides. Nothing is sent automatically.</span>
+          </div>
+
+        </div>`;
+    }
+
+    function bindResultActions() {
+      const btnCopy = document.getElementById("btn-copy-reply");
+      if (btnCopy) {
+        btnCopy.addEventListener("click", () => {
+          const text = document.getElementById("draft-content")?.textContent || "";
+          copyToClipboard(text, btnCopy);
+        });
+      }
+    }
+
+    // ─── Copy to Clipboard ───────────────────────────────────────────────
+    function copyToClipboard(text, btn) {
+      if (copyResetTimer) clearTimeout(copyResetTimer);
+
+      const setCopied = () => {
+        btn.classList.add("copied");
+        btn.innerHTML = `
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="20 6 9 17 4 12"/>
+          </svg>
+          Copied`;
+        copyResetTimer = setTimeout(() => {
+          btn.classList.remove("copied");
+          btn.innerHTML = `
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+            </svg>
+            Copy reply`;
+        }, 2000);
+      };
+
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(setCopied).catch(() => fallbackCopy(text, btn, setCopied));
+      } else {
+        fallbackCopy(text, btn, setCopied);
+      }
+    }
+
+    function fallbackCopy(text, btn, onSuccess) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.cssText = "position:fixed;left:-9999px;top:-9999px;opacity:0;";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        onSuccess();
+      } catch {
+        btn.textContent = "Failed";
+        setTimeout(() => { btn.textContent = "Copy reply"; }, 2000);
+      }
+    }
+
+    // ─── Badge Helpers ───────────────────────────────────────────────────
+    function tierBadge(tier) {
+      const t = String(tier).toLowerCase();
+      const icons = {
+        hot:          `<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2c0 5-5 6-5 10a5 5 0 0 0 10 0c0-4-5-5-5-10z"/></svg>`,
+        warm:         `<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>`,
+        cold:         `<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="2" x2="12" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>`,
+        disqualified: `<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`
+      };
+      const classMap = {
+        hot:          "badge-tier-hot",
+        warm:         "badge-tier-warm",
+        cold:         "badge-tier-cold",
+        disqualified: "badge-tier-disqualified"
+      };
+      const cls  = classMap[t]   || "badge-tier-disqualified";
+      const icon = icons[t]      || "";
+      const lbl  = t === "disqualified" ? "Disq." : escHtml(t.charAt(0).toUpperCase() + t.slice(1));
+      return `<span class="badge ${cls}" title="Lead tier: ${escHtml(t)}">${icon}<span class="badge-label">Tier</span>${lbl}</span>`;
+    }
+
+    function fitBadge(fit) {
+      const f = String(fit).toLowerCase();
+      const classMap = { high:"badge-fit-high", medium:"badge-fit-medium", low:"badge-fit-low", unknown:"badge-fit-unknown" };
+      const cls = classMap[f] || "badge-fit-unknown";
+      return `<span class="badge ${cls}" title="Product fit: ${escHtml(f)}"><span class="badge-label">Fit</span>${escHtml(f.charAt(0).toUpperCase() + f.slice(1))}</span>`;
+    }
+
+    function urgencyBadge(urgency) {
+      const u = String(urgency).toLowerCase();
+      const classMap = { high:"badge-urg-high", medium:"badge-urg-medium", low:"badge-urg-low" };
+      const cls = classMap[u] || "badge-urg-medium";
+      return `<span class="badge ${cls}" title="Urgency: ${escHtml(u)}"><span class="badge-label">Urgency</span>${escHtml(u.charAt(0).toUpperCase() + u.slice(1))}</span>`;
+    }
+
+    function oppBadge(opp) {
+      const labelMap = {
+        newbusiness: "New Business",
+        upsell:      "Upsell",
+        partnership: "Partnership",
+        spam:        "Spam",
+        other:       "Other"
+      };
+      const o   = String(opp).toLowerCase();
+      const lbl = labelMap[o] || escHtml(o);
+      return `<span class="badge badge-opp" title="Opportunity type: ${escHtml(o)}"><span class="badge-label">Type</span>${escHtml(lbl)}</span>`;
+    }
+
+    // ─── Utils ───────────────────────────────────────────────────────────
+    function escHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function safeStr(val, fallback) {
+      return (val !== undefined && val !== null && String(val).trim() !== "") ? String(val) : fallback;
+    }
+
+    function safeNum(val, fallback) {
+      const n = Number(val);
+      return (!isNaN(n) && val !== null && val !== undefined) ? n : fallback;
+    }
+
+    function scrollToOutput() {
+      if (window.innerWidth <= 900) {
+        output.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }
+
+    // ─── Init ────────────────────────────────────────────────────────────
+    renderState();
+  </script>
+</body>
+</html>

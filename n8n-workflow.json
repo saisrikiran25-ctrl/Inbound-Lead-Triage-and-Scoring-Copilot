@@ -1,0 +1,317 @@
+{
+  "name": "Inbound Lead Triage Copilot",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-triage-copilot",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "id": "node-webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 300],
+      "webhookId": "lead-triage-copilot-webhook",
+      "notes": "CORS is set to allow all origins for development. Restrict allowedOrigins to your frontend domain in production."
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const items = $input.all();\nconst body = items[0].json.body || items[0].json;\n\nconst allowedSources = ['website', 'email', 'referral', 'social', 'other'];\n\nconst leadname = (body.leadname || '').trim() || 'Unknown Lead';\nconst company = (body.company || '').trim();\nconst email = (body.email || '').trim();\nconst rawSource = (body.leadsource || '').trim().toLowerCase();\nconst leadsource = allowedSources.includes(rawSource) ? rawSource : 'other';\nconst businessType = (body.businessType || '').trim();\nconst budgetSignal = (body.budgetSignal || '').trim();\nconst message = (body.message || '').trim();\nconst invalidMessage = message.length < 10;\n\nreturn [{\n  json: {\n    leadname,\n    company,\n    email,\n    leadsource,\n    businessType,\n    budgetSignal,\n    message,\n    invalidMessage\n  }\n}];"
+      },
+      "id": "node-normalize-input",
+      "name": "Normalize Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [420, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "HTTP-Referer",
+              "value": "https://your-app.com"
+            },
+            {
+              "name": "X-Title",
+              "value": "Lead Triage Copilot"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": []
+        },
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"openai/gpt-4o-mini\",\n  \"temperature\": 0.2,\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are a lead scoring engine. Your output must be strict JSON only — no markdown, no code fences, no commentary, no explanation. Return only a single JSON object.\\n\\nFields to return:\\n- tier: one of: hot, warm, cold, disqualified\\n- score: integer from 0 to 100\\n- fit: one of: high, medium, low, unknown\\n- urgency: one of: high, medium, low\\n- reason: internal summary string, max 40 words\\n- opportunityType: one of: newbusiness, upsell, partnership, spam, other\\n\\nScoring rules:\\n- Consider budget hints, clarity of problem, business type, and buying authority cues.\\n- hot: high fit AND (clear buying intent OR strong budget signal).\\n- warm: interested but lacking some qualifying criteria.\\n- cold: minimal intent, vague message, or weak signals.\\n- disqualified: spam, irrelevant geography, misfit industry, or incoherent message.\\n- Adjust score accordingly: hot >= 80, warm 50-79, cold 20-49, disqualified < 20.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"=Score the following inbound lead:\\n\\nName: {{ $json.leadname }}\\nCompany: {{ $json.company || 'N/A' }}\\nEmail: {{ $json.email }}\\nLead Source: {{ $json.leadsource }}\\nBusiness Type: {{ $json.businessType || 'N/A' }}\\nBudget Signal: {{ $json.budgetSignal || 'N/A' }}\\nMessage: {{ $json.message }}\\nInvalid Message Flag: {{ $json.invalidMessage }}\"\n    }\n  ]\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "node-ai-lead-scoring",
+      "name": "AI Lead Scoring",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [640, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "openrouter-api-key",
+          "name": "OpenRouter API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const items = $input.all();\nconst response = items[0].json;\n\nconst validTiers = ['hot', 'warm', 'cold', 'disqualified'];\nconst validFits = ['high', 'medium', 'low', 'unknown'];\nconst validUrgencies = ['high', 'medium', 'low'];\nconst validOpportunityTypes = ['newbusiness', 'upsell', 'partnership', 'spam', 'other'];\n\nconst fallback = {\n  tier: 'warm',\n  score: 60,\n  fit: 'unknown',\n  urgency: 'medium',\n  opportunityType: 'other',\n  reason: 'Lead scoring unavailable. Please review manually.'\n};\n\ntry {\n  let raw = response?.choices?.[0]?.message?.content || '';\n  // Strip code fences if present\n  raw = raw.replace(/```(?:json)?\\n?/gi, '').replace(/```/g, '').trim();\n\n  const parsed = JSON.parse(raw);\n\n  const tier = validTiers.includes(parsed.tier) ? parsed.tier : fallback.tier;\n  const score = (Number.isInteger(parsed.score) && parsed.score >= 0 && parsed.score <= 100) ? parsed.score : fallback.score;\n  const fit = validFits.includes(parsed.fit) ? parsed.fit : fallback.fit;\n  const urgency = validUrgencies.includes(parsed.urgency) ? parsed.urgency : fallback.urgency;\n  const opportunityType = validOpportunityTypes.includes(parsed.opportunityType) ? parsed.opportunityType : fallback.opportunityType;\n  const reason = (typeof parsed.reason === 'string' && parsed.reason.length > 0) ? parsed.reason : fallback.reason;\n\n  return [{ json: { tier, score, fit, urgency, opportunityType, reason } }];\n} catch (err) {\n  return [{ json: fallback }];\n}"
+      },
+      "id": "node-parse-lead-scoring",
+      "name": "Parse Lead Scoring",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [860, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Merge normalized input (from node 2) with scoring result (from node 4)\nconst normalizedInput = $('Normalize Input').first().json;\nconst scoringResult = $('Parse Lead Scoring').first().json;\n\nreturn [{\n  json: {\n    // Normalized lead fields\n    leadname: normalizedInput.leadname,\n    company: normalizedInput.company,\n    email: normalizedInput.email,\n    leadsource: normalizedInput.leadsource,\n    businessType: normalizedInput.businessType,\n    budgetSignal: normalizedInput.budgetSignal,\n    message: normalizedInput.message,\n    invalidMessage: normalizedInput.invalidMessage,\n    // Scoring fields\n    tier: scoringResult.tier,\n    score: scoringResult.score,\n    fit: scoringResult.fit,\n    urgency: scoringResult.urgency,\n    opportunityType: scoringResult.opportunityType,\n    reason: scoringResult.reason\n  }\n}];"
+      },
+      "id": "node-merge-context",
+      "name": "Merge Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1080, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "HTTP-Referer",
+              "value": "https://your-app.com"
+            },
+            {
+              "name": "X-Title",
+              "value": "Lead Triage Copilot"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"openai/gpt-4o-mini\",\n  \"temperature\": 0.2,\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are a sales reply assistant. Your output must be strict JSON only — no markdown, no code fences, no commentary. Return only a single JSON object.\\n\\nFields to return:\\n- draftreply: string — a professional, email-style first response to the lead\\n- nextstep: string — internal action for the founder or salesperson, max 30 words\\n- needshumanreview: boolean\\n\\nRules:\\n- Always acknowledge the lead's specific problem or request in the draft reply.\\n- Adjust tone based on tier and fit: hot leads get a direct, proactive, and enthusiastic tone; warm leads get a friendly professional tone; cold leads get a polite but brief response; disqualified leads get a gracious decline.\\n- Never promise discounts, custom terms, or pricing unless explicitly indicated in the lead data.\\n- Set needshumanreview to true if: tier is hot, tier is disqualified, fit is unknown, urgency is high, or if the situation is ambiguous and manual judgment is warranted.\\n- Keep draftreply under 200 words. Keep nextstep under 30 words.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"=Generate a draft reply and internal next step for the following lead:\\n\\nName: {{ $json.leadname }}\\nCompany: {{ $json.company || 'N/A' }}\\nEmail: {{ $json.email }}\\nLead Source: {{ $json.leadsource }}\\nBusiness Type: {{ $json.businessType || 'N/A' }}\\nBudget Signal: {{ $json.budgetSignal || 'N/A' }}\\nMessage: {{ $json.message }}\\n\\nScoring Result:\\n- Tier: {{ $json.tier }}\\n- Score: {{ $json.score }}\\n- Fit: {{ $json.fit }}\\n- Urgency: {{ $json.urgency }}\\n- Opportunity Type: {{ $json.opportunityType }}\\n- Reason: {{ $json.reason }}\"\n    }\n  ]\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "node-ai-draft-reply",
+      "name": "AI Draft Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1300, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "openrouter-api-key",
+          "name": "OpenRouter API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const items = $input.all();\nconst response = items[0].json;\n\nconst fallback = {\n  draftreply: 'Thanks for reaching out. A member of our team will review your message and get back to you shortly.',\n  nextstep: 'Review this lead manually and decide whether to follow up.',\n  needshumanreview: true\n};\n\ntry {\n  let raw = response?.choices?.[0]?.message?.content || '';\n  // Strip code fences if present\n  raw = raw.replace(/```(?:json)?\\n?/gi, '').replace(/```/g, '').trim();\n\n  const parsed = JSON.parse(raw);\n\n  const draftreply = (typeof parsed.draftreply === 'string' && parsed.draftreply.length > 0)\n    ? parsed.draftreply\n    : fallback.draftreply;\n\n  const nextstep = (typeof parsed.nextstep === 'string' && parsed.nextstep.length > 0)\n    ? parsed.nextstep\n    : fallback.nextstep;\n\n  const needshumanreview = (typeof parsed.needshumanreview === 'boolean')\n    ? parsed.needshumanreview\n    : fallback.needshumanreview;\n\n  return [{ json: { draftreply, nextstep, needshumanreview } }];\n} catch (err) {\n  return [{ json: fallback }];\n}"
+      },
+      "id": "node-parse-draft-reply",
+      "name": "Parse Draft Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1520, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Deterministic human-review override rules applied on top of AI recommendation\nconst mergedCtx = $('Merge Context').first().json;\nconst draftResult = $('Parse Draft Reply').first().json;\n\nconst tier = mergedCtx.tier;\nconst score = mergedCtx.score;\nconst message = (mergedCtx.message || '').toLowerCase();\n\nlet needshumanreview = draftResult.needshumanreview;\nconst reviewReasons = [];\n\n// Rule 1: Hot tier always triggers human review\nif (tier === 'hot') {\n  needshumanreview = true;\n  reviewReasons.push('Tier is hot — high-value lead requires human review.');\n}\n\n// Rule 2: Score >= 80 triggers human review\nif (score >= 80) {\n  needshumanreview = true;\n  reviewReasons.push(`Score is ${score} (>= 80) — high-scoring lead requires human review.`);\n}\n\n// Rule 3: High-intent keywords in message trigger human review\nconst intentKeywords = ['investment', 'acquisition', 'rfp', 'proposal', 'partnership'];\nconst foundIntentKeywords = intentKeywords.filter(kw => message.includes(kw));\nif (foundIntentKeywords.length > 0) {\n  needshumanreview = true;\n  reviewReasons.push(`Message contains high-intent keyword(s): ${foundIntentKeywords.join(', ')}.`);\n}\n\n// Rule 4: Disqualified tier BUT message contains budget or buying intent keywords\nif (tier === 'disqualified') {\n  const buyingKeywords = ['budget', 'pricing', 'demo', 'subscription'];\n  const foundBuyingKeywords = buyingKeywords.filter(kw => message.includes(kw));\n  if (foundBuyingKeywords.length > 0) {\n    needshumanreview = true;\n    reviewReasons.push(`Lead is disqualified but message contains buying signal(s): ${foundBuyingKeywords.join(', ')} — manual review recommended.`);\n  }\n}\n\nconst reviewreason = reviewReasons.length > 0\n  ? reviewReasons.join(' | ')\n  : (needshumanreview ? 'AI flagged for human review.' : '');\n\nreturn [{\n  json: {\n    draftreply: draftResult.draftreply,\n    nextstep: draftResult.nextstep,\n    needshumanreview,\n    reviewreason\n  }\n}];"
+      },
+      "id": "node-human-review-override",
+      "name": "Human Review Override",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1740, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Assemble final clean response object\nconst mergedCtx = $('Merge Context').first().json;\nconst reviewResult = $('Human Review Override').first().json;\n\nreturn [{\n  json: {\n    tier: mergedCtx.tier,\n    score: mergedCtx.score,\n    fit: mergedCtx.fit,\n    urgency: mergedCtx.urgency,\n    opportunityType: mergedCtx.opportunityType,\n    reason: mergedCtx.reason,\n    draftreply: reviewResult.draftreply,\n    nextstep: reviewResult.nextstep,\n    needshumanreview: reviewResult.needshumanreview,\n    reviewreason: reviewResult.reviewreason || ''\n  }\n}];"
+      },
+      "id": "node-final-response",
+      "name": "Final Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1960, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "node-respond-to-webhook",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2180, 300]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Input": {
+      "main": [
+        [
+          {
+            "node": "AI Lead Scoring",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Lead Scoring": {
+      "main": [
+        [
+          {
+            "node": "Parse Lead Scoring",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Lead Scoring": {
+      "main": [
+        [
+          {
+            "node": "Merge Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Context": {
+      "main": [
+        [
+          {
+            "node": "AI Draft Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Draft Reply": {
+      "main": [
+        [
+          {
+            "node": "Parse Draft Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Draft Reply": {
+      "main": [
+        [
+          {
+            "node": "Human Review Override",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Human Review Override": {
+      "main": [
+        [
+          {
+            "node": "Final Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Final Response": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": ""
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "createdAt": "2024-01-01T00:00:00.000Z",
+      "updatedAt": "2024-01-01T00:00:00.000Z",
+      "id": "lead-triage-tag",
+      "name": "lead-triage"
+    }
+  ],
+  "triggerCount": 0,
+  "updatedAt": "2024-01-01T00:00:00.000Z",
+  "versionId": "1"
+}
